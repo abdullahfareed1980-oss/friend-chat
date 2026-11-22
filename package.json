@@ -6,6 +6,7 @@
   "scripts": {
     "start": "cd friend-chat/server && node src/index.js",
     "test": "cd friend-chat/server && npm test",
+    "reset": "cd friend-chat/server && node src/reset.js",
     "postinstall": "cd friend-chat/server && npm install"
   }
 }

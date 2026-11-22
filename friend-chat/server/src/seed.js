@@ -8,6 +8,8 @@
  * that you ran this command on the machine in your house. The phone numbers it
  * writes are the only two numbers the server will send a login code to.
  */
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { loadConfig, log } from './config.js';
@@ -53,11 +55,11 @@ export function seedUsers(db, people) {
   const created = [];
 
   const insertUser = db.prepare(
-    `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_business, business_name, accent_color, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_verified, is_business, business_name, accent_color, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
   );
   const updateExisting = db.prepare(
-    `UPDATE users SET password_hash = ?, display_name = ?, phone = ?, country_code = ?, email = COALESCE(?, email), email_verified_at = COALESCE(?, email_verified_at), business_name = ?
+    `UPDATE users SET password_hash = ?, is_verified = 1, display_name = ?, phone = ?, country_code = ?, email = COALESCE(?, email), email_verified_at = COALESCE(?, email_verified_at), business_name = ?
       WHERE id = ?`,
   );
   const findByUsername = db.prepare('SELECT * FROM users WHERE username = ?');
@@ -129,7 +131,7 @@ export function seedUsers(db, people) {
   return { users: created, conversation };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const rotate = process.argv.includes('--rotate');
   const config = loadConfig();
   const db = openDatabase(config.dbFile);

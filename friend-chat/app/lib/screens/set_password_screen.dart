@@ -21,12 +21,14 @@ class SetPasswordScreen extends StatefulWidget {
     required this.challengeId,
     required this.phoneLabel,
     this.email,
+    this.isReset = false,
   });
 
   final ApiClient client;
   final String challengeId;
   final String phoneLabel;
   final String? email;
+  final bool isReset;
 
   @override
   State<SetPasswordScreen> createState() => _SetPasswordScreenState();
@@ -73,16 +75,26 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
     final session = context.read<AppSession>();
 
     try {
-      final loginResult = await widget.client.setPassword(
-        challengeId: widget.challengeId,
-        password: password,
-        displayName: name.isNotEmpty ? name : null,
-        device: {
-          'id': session.deviceId,
-          'name': session.deviceName,
-          'platform': session.devicePlatform,
-        },
-      );
+      final loginResult = widget.isReset
+          ? await widget.client.resetPassword(
+              challengeId: widget.challengeId,
+              password: password,
+              device: {
+                'id': session.deviceId,
+                'name': session.deviceName,
+                'platform': session.devicePlatform,
+              },
+            )
+          : await widget.client.setPassword(
+              challengeId: widget.challengeId,
+              password: password,
+              displayName: name.isNotEmpty ? name : null,
+              device: {
+                'id': session.deviceId,
+                'name': session.deviceName,
+                'platform': session.devicePlatform,
+              },
+            );
 
       if (!mounted) return;
       await session.signIn(loginResult);
@@ -114,13 +126,22 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
         child: ListView(
           padding: const EdgeInsets.only(top: FcSpace.lg, bottom: FcSpace.xl),
           children: [
-            const Icon(Icons.lock_person_rounded, size: 54, color: FcColors.mint),
+            Icon(
+              widget.isReset ? Icons.lock_reset_rounded : Icons.lock_person_rounded,
+              size: 54,
+              color: FcColors.mint,
+            ),
             const SizedBox(height: FcSpace.md),
-            const Text('Two-Step\nVerification', style: FcText.display),
+            Text(
+              widget.isReset ? 'Reset Account\nPassword' : 'Two-Step\nVerification',
+              style: FcText.display,
+            ),
             const SizedBox(height: FcSpace.sm),
             Text(
-              'Create a secure password for ${widget.phoneLabel}. '
-              'This permanently binds your phone number to ${widget.email ?? 'your Gmail'} in your self-hosted database.',
+              widget.isReset
+                  ? 'Set a new Two-Step Verification password for ${widget.phoneLabel}.'
+                  : 'Create a secure password for ${widget.phoneLabel}. '
+                      'This permanently binds your phone number to ${widget.email ?? 'your Gmail'} in your self-hosted database.',
               style: FcText.muted.copyWith(height: 1.5),
             ),
             const SizedBox(height: FcSpace.xl),
@@ -199,7 +220,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
 
             const SizedBox(height: FcSpace.xl),
             GradientButton(
-              label: 'Set Password & Complete',
+              label: widget.isReset ? 'Save New Password & Sign In' : 'Set Password & Complete',
               icon: Icons.check_circle_outline_rounded,
               loading: _busy,
               onPressed: _submit,

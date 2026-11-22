@@ -108,13 +108,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  const Row(
                     children: [
-                      const Icon(Icons.dns_rounded, size: 16, color: FcColors.violetSoft),
-                      const SizedBox(width: 8),
-                      const Text('Addresses', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                      const Spacer(),
-                      const ConnectionPill(compact: true),
+                      Icon(Icons.dns_rounded, size: 16, color: FcColors.violetSoft),
+                      SizedBox(width: 8),
+                      Text('Addresses', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                      Spacer(),
+                      ConnectionPill(compact: true),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -173,11 +173,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  const Row(
                     children: [
-                      const Icon(Icons.fingerprint_rounded, size: 17, color: FcColors.mint),
-                      const SizedBox(width: 8),
-                      const Text('Safety number', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                      Icon(Icons.fingerprint_rounded, size: 17, color: FcColors.mint),
+                      SizedBox(width: 8),
+                      Text('Safety number', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -206,11 +206,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  const Row(
                     children: [
-                      const Icon(Icons.notifications_active_outlined, size: 16, color: FcColors.mint),
-                      const SizedBox(width: 8),
-                      const Text('Socket-based alerts', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                      Icon(Icons.notifications_active_outlined, size: 16, color: FcColors.mint),
+                      SizedBox(width: 8),
+                      Text('Socket-based alerts', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -250,11 +250,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: const Text('Sign out of this device'),
             ),
             const SizedBox(height: 12),
-            Center(
+            const Center(
               child: Column(
                 children: [
-                  const FriendChatWordmark(markSize: 24, fontSize: 14),
-                  const SizedBox(height: 6),
+                  FriendChatWordmark(markSize: 24, fontSize: 14),
+                  SizedBox(height: 6),
                   Text('Friend Chat 1.0.0 · self-hosted', style: FcText.caption),
                 ],
               ),

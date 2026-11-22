@@ -47,9 +47,15 @@ export function createMailer(config = {}) {
   return {
     isConfigured: Boolean(transporter),
 
-    async sendOtp({ toEmail, code, phone, expiresInMinutes = 10 }) {
-      const subject = `Your Friend Chat Verification Code: ${code}`;
-      const text = `Your Friend Chat 2-Step Verification code is: ${code}\n\nValid for ${expiresInMinutes} minutes for phone ${phone}. Do not share this code with anyone.`;
+    async sendOtp({ toEmail, code, phone, expiresInMinutes = 10, reason = 'verification' }) {
+      const isReset = reason === 'reset';
+      const title = isReset ? 'Password Reset Code' : 'Verification Code';
+      const subject = isReset
+        ? `Friend Chat - Password Reset Code: ${code}`
+        : `Your Friend Chat Verification Code: ${code}`;
+      const text = isReset
+        ? `Your Friend Chat password reset code is: ${code}\n\nValid for ${expiresInMinutes} minutes for phone ${phone}. Use this code to reset your Account Password. Do not share this code with anyone.`
+        : `Your Friend Chat 2-Step Verification code is: ${code}\n\nValid for ${expiresInMinutes} minutes for phone ${phone}. Do not share this code with anyone.`;
 
       const html = `
 <!DOCTYPE html>
@@ -57,7 +63,7 @@ export function createMailer(config = {}) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Friend Chat Verification</title>
+  <title>Friend Chat ${title}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #0b141a; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #e9edef;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #0b141a; padding: 40px 10px;">
@@ -78,9 +84,9 @@ export function createMailer(config = {}) {
           <!-- Body -->
           <tr>
             <td style="padding: 32px;">
-              <h2 style="margin: 0 0 12px 0; font-size: 18px; font-weight: 600; color: #e9edef;">Verification Code</h2>
+              <h2 style="margin: 0 0 12px 0; font-size: 18px; font-weight: 600; color: #e9edef;">${title}</h2>
               <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #aebac1;">
-                Use the one-time code below to verify your Gmail address and complete your Two-Step Verification for account:
+                ${isReset ? 'Use the one-time code below to reset your Two-Step Verification account password for:' : 'Use the one-time code below to verify your Gmail address and complete your Two-Step Verification for account:'}
                 <strong style="color: #00a884; display: block; margin-top: 4px; font-size: 15px;">${phone}</strong>
               </p>
 

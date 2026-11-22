@@ -8,6 +8,7 @@ import { io as ioClient } from 'socket.io-client';
 
 import { buildServer } from '../src/server.js';
 import { seedUsers } from '../src/seed.js';
+import { resetThrottle } from '../src/auth.js';
 
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'friend-chat-test-'));
 const server = buildServer({
@@ -178,7 +179,7 @@ test('Friend Chat Server', async (t) => {
     assert.equal(badBody.error, 'invalid_code');
     assert.equal(badBody.attemptsRemaining, 4);
 
-    // The right code signs Hana in.
+    // The right code verifies OTP. For an existing user with password, it prompts for 2-step password.
     const ok = await api('/api/auth/verify-otp', {
       method: 'POST',
       body: {
@@ -188,7 +189,20 @@ test('Friend Chat Server', async (t) => {
       },
     });
     assert.equal(ok.status, 200);
-    const session = await ok.json();
+    const otpBody = await ok.json();
+    assert.equal(otpBody.requiresPassword, true);
+
+    // Provide Hana's Two-Step password to complete sign-in
+    const loginRes = await api('/api/auth/login', {
+      method: 'POST',
+      body: {
+        phone: otpBody.phone,
+        password: PEOPLE[0].password,
+        device: { id: 'dev-a', name: 'Pixel 8', platform: 'android' },
+      },
+    });
+    assert.equal(loginRes.status, 200);
+    const session = await loginRes.json();
     assert.ok(session.token);
     assert.equal(session.user.id, hana.id);
     assert.equal(session.user.phone, '6281234567890');
@@ -534,7 +548,7 @@ test('Friend Chat Server', async (t) => {
     assert.equal(lockedRes.status, 403);
     const body = await lockedRes.json();
     assert.equal(body.error, 'account_locked');
-    assert.equal(body.message, 'Account locked to another email');
+    assert.equal(body.message, 'This number is locked to another Gmail account');
 
     // Attempt direct password login with mismatched email
     const loginLocked = await api('/api/auth/login', {
@@ -652,5 +666,154 @@ test('Friend Chat Server', async (t) => {
     assert.ok(corsRes.headers.get('access-control-allow-origin'));
     assert.ok(corsRes.headers.get('access-control-allow-methods'));
     assert.ok(corsRes.headers.get('access-control-allow-headers'));
+  });
+
+  await t.test('incomplete registration recovery: user can resume or overwrite unverified account', async () => {
+    resetThrottle();
+    // 1. User starts registration with phone and email, receives OTP
+    const req1 = await api('/api/auth/request-otp', {
+      method: 'POST',
+      body: { countryCode: '+1', phone: '415 555 7777', email: 'incomplete@gmail.com' },
+    });
+    assert.equal(req1.status, 200);
+    const chal1 = await req1.json();
+    assert.equal(chal1.known, false);
+
+    // 2. User verifies OTP but abandons before setting password
+    const ver1 = await api('/api/auth/verify-otp', {
+      method: 'POST',
+      body: { challengeId: chal1.challengeId, code: chal1.devCode },
+    });
+    assert.equal(ver1.status, 200);
+    assert.equal((await ver1.json()).needsPassword, true);
+
+    // 3. User comes back later, enters corrected email 'completed@gmail.com' for same number.
+    // Account was unverified, so this is NOT blocked by account locking!
+    const req2 = await api('/api/auth/request-otp', {
+      method: 'POST',
+      body: { countryCode: '+1', phone: '415 555 7777', email: 'completed@gmail.com' },
+    });
+    assert.equal(req2.status, 200);
+    const chal2 = await req2.json();
+
+    // 4. Sets password and finishes registration
+    const setPass = await api('/api/auth/set-password', {
+      method: 'POST',
+      body: {
+        challengeId: chal2.challengeId,
+        password: 'SecurePassword777!',
+        displayName: 'Complete User',
+      },
+    });
+    assert.equal(setPass.status, 200);
+    const session = await setPass.json();
+    assert.ok(session.token);
+    assert.equal(session.user.email, 'completed@gmail.com');
+    assert.equal(session.user.isVerified, true);
+  });
+
+  await t.test('reinstall re-login: same phone + matching Gmail -> OTP -> prompt password -> login', async () => {
+    resetThrottle();
+    // 1. Register a verified account for reinstall testing
+    const initReq = await api('/api/auth/request-otp', {
+      method: 'POST',
+      body: { countryCode: '+1', phone: '415 555 3333', email: 'reinstall@gmail.com' },
+    });
+    assert.equal(initReq.status, 200);
+    const initChal = await initReq.json();
+    await api('/api/auth/verify-otp', {
+      method: 'POST',
+      body: { challengeId: initChal.challengeId, code: initChal.devCode },
+    });
+    await api('/api/auth/set-password', {
+      method: 'POST',
+      body: { challengeId: initChal.challengeId, password: 'ReinstallSecretPassword123!' },
+    });
+
+    // 2. Reinstall simulation: enters same registered number and matching Gmail
+    const req = await api('/api/auth/request-otp', {
+      method: 'POST',
+      body: { countryCode: '+1', phone: '415 555 3333', email: 'reinstall@gmail.com' },
+    });
+    assert.equal(req.status, 200);
+    const chal = await req.json();
+    assert.equal(chal.known, true);
+    assert.equal(chal.hasPassword, true);
+
+    // 3. Verifying OTP recognizes account as fully verified and prompts for 2-step password
+    const ver = await api('/api/auth/verify-otp', {
+      method: 'POST',
+      body: { challengeId: chal.challengeId, code: chal.devCode },
+    });
+    assert.equal(ver.status, 200);
+    const verBody = await ver.json();
+    assert.equal(verBody.requiresPassword, true);
+
+    // 4. Impostor trying wrong password fails with 401
+    const badLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { phone: '14155553333', password: 'WrongPassword!' },
+    });
+    assert.equal(badLogin.status, 401);
+
+    // 5. Correct Two-Step Verification password signs user in cleanly
+    const goodLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { phone: '14155553333', email: 'reinstall@gmail.com', password: 'ReinstallSecretPassword123!' },
+    });
+    assert.equal(goodLogin.status, 200);
+    assert.ok((await goodLogin.json()).token);
+  });
+
+  await t.test('forgot password flow: request reset OTP -> reset password -> instant login', async () => {
+    resetThrottle();
+    // 1. Register a verified account for reset testing
+    const initReq = await api('/api/auth/request-otp', {
+      method: 'POST',
+      body: { countryCode: '+1', phone: '415 555 4444', email: 'resetme@gmail.com' },
+    });
+    assert.equal(initReq.status, 200);
+    const initChal = await initReq.json();
+    await api('/api/auth/verify-otp', {
+      method: 'POST',
+      body: { challengeId: initChal.challengeId, code: initChal.devCode },
+    });
+    await api('/api/auth/set-password', {
+      method: 'POST',
+      body: { challengeId: initChal.challengeId, password: 'OldPassword123!' },
+    });
+
+    // 2. Request reset OTP
+    const forgot = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { countryCode: '+1', phone: '415 555 4444', email: 'resetme@gmail.com' },
+    });
+    assert.equal(forgot.status, 200);
+    const forgotBody = await forgot.json();
+    assert.equal(forgotBody.isReset, true);
+    assert.ok(forgotBody.devCode);
+
+    // 3. Reset password with the reset OTP
+    const reset = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: {
+        challengeId: forgotBody.challengeId,
+        code: forgotBody.devCode,
+        password: 'BrandNewPassword999!',
+        device: { id: 'dev-reset', name: 'MacBook', platform: 'windows' },
+      },
+    });
+    assert.equal(reset.status, 200);
+    const resetSession = await reset.json();
+    assert.ok(resetSession.token);
+    assert.equal(resetSession.user.email, 'resetme@gmail.com');
+
+    // 4. Subsequent login with the new password works
+    const newLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { phone: '14155554444', password: 'BrandNewPassword999!' },
+    });
+    assert.equal(newLogin.status, 200);
+    assert.ok((await newLogin.json()).token);
   });
 });

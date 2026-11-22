@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone_verified_at TEXT,
   email             TEXT UNIQUE,               -- Gmail / primary email bound to phone
   email_verified_at TEXT,
+  is_verified       INTEGER NOT NULL DEFAULT 0,-- 1 when two-step password setup completed
   is_business       INTEGER NOT NULL DEFAULT 0,
   business_name     TEXT,
   accent_color      TEXT NOT NULL DEFAULT '#4F46E5',

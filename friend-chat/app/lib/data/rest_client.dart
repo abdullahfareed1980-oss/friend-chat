@@ -52,6 +52,7 @@ class OtpChallenge {
     required this.resendAfterSeconds,
     required this.known,
     this.hasPassword = false,
+    this.isReset = false,
     this.devCode,
   });
 
@@ -63,6 +64,7 @@ class OtpChallenge {
   final int resendAfterSeconds;
   final bool known;
   final bool hasPassword;
+  final bool isReset;
 
   /// Only present when the server runs with OTP_DEBUG=true.
   final String? devCode;
@@ -76,6 +78,7 @@ class OtpChallenge {
         resendAfterSeconds: (json['resendAfterSeconds'] ?? 60) as int,
         known: json['known'] == true,
         hasPassword: json['hasPassword'] == true,
+        isReset: json['isReset'] == true,
         devCode: json['devCode'] as String?,
       );
 }
@@ -244,6 +247,34 @@ class ApiClient {
       if (email != null) 'email': email,
       if (username != null) 'username': username,
       'password': password,
+      if (device != null) 'device': device,
+    });
+    return LoginSession.fromJson(json);
+  }
+
+  Future<OtpChallenge> forgotPassword({
+    required String countryCode,
+    required String phone,
+    String? email,
+  }) async {
+    final json = await _post('/api/auth/forgot-password', {
+      'countryCode': countryCode,
+      'phone': phone,
+      if (email != null && email.isNotEmpty) 'email': email,
+    });
+    return OtpChallenge.fromJson(json);
+  }
+
+  Future<LoginSession> resetPassword({
+    required String challengeId,
+    required String password,
+    String? code,
+    Map<String, dynamic>? device,
+  }) async {
+    final json = await _post('/api/auth/reset-password', {
+      'challengeId': challengeId,
+      'password': password,
+      if (code != null) 'code': code,
       if (device != null) 'device': device,
     });
     return LoginSession.fromJson(json);

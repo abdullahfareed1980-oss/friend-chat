@@ -169,6 +169,59 @@ class _PhoneScreenState extends State<PhoneScreen> {
     }
   }
 
+  Future<void> _forgotPassword() async {
+    final digits = _phone.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 6) {
+      setState(() => _error = 'Enter your registered phone number first.');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    final session = context.read<AppSession>();
+    final client = await requireOnboardingClient(context, session);
+    if (client == null) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+
+    try {
+      final challenge = await client.forgotPassword(
+        countryCode: _country.dial,
+        phone: digits,
+        email: _email.text.trim().isNotEmpty ? _email.text.trim() : null,
+      );
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OtpScreen(
+            client: client,
+            challenge: challenge,
+            phoneLabel: '${_country.dial} $digits',
+            email: challenge.email ?? _email.text.trim(),
+            isReset: true,
+          ),
+        ),
+      );
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = err.detail ?? 'Could not request password reset (${err.code}).';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not reach the server. Check your connection.';
+      });
+    }
+  }
+
   Future<void> _loginWithPassword() async {
     final digits = _phone.text.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 6) {
@@ -374,6 +427,19 @@ class _PhoneScreenState extends State<PhoneScreen> {
               loading: _busy,
               onPressed: _showPasswordLogin ? _loginWithPassword : _requestCode,
             ),
+
+            if (_showPasswordLogin) ...[
+              const SizedBox(height: 6),
+              Center(
+                child: TextButton(
+                  onPressed: _busy ? null : _forgotPassword,
+                  child: const Text(
+                    'Forgot Password?',
+                    style: TextStyle(color: FcColors.mint, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
 
             const SizedBox(height: FcSpace.md),
             Center(

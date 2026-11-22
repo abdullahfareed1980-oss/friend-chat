@@ -133,33 +133,61 @@ class _ContactsScreenState extends State<ContactsScreen> {
       ),
       body: FcScaffold(
         padded: false,
-        child: RefreshIndicator(
-          onRefresh: _loadContacts,
-          color: FcColors.mint,
-          child: _loading && session.contacts.isEmpty
-              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-              : filtered.isEmpty
-                  ? _EmptyContactsView(
-                      hasQuery: query.isNotEmpty,
-                      onRefresh: _loadContacts,
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, __) => const Divider(
-                        height: 1,
-                        indent: 72,
-                        endIndent: 16,
-                        color: FcColors.divider,
+        child: Column(
+          children: [
+            if (_error != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                color: FcColors.danger.withOpacity(0.15),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded, size: 16, color: FcColors.danger),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(color: FcColors.danger, fontSize: 12),
                       ),
-                      itemBuilder: (context, index) {
-                        final contact = filtered[index];
-                        return _ContactTile(
-                          contact: contact,
-                          onTap: () => _startChatWith(contact),
-                        );
-                      },
                     ),
+                    TextButton(
+                      onPressed: _loadContacts,
+                      child: const Text('Retry', style: TextStyle(color: FcColors.mint, fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _loadContacts,
+                color: FcColors.mint,
+                child: _loading && session.contacts.isEmpty
+                    ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                    : filtered.isEmpty
+                        ? _EmptyContactsView(
+                            hasQuery: query.isNotEmpty,
+                            onRefresh: _loadContacts,
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) => const Divider(
+                              height: 1,
+                              indent: 72,
+                              endIndent: 16,
+                              color: FcColors.divider,
+                            ),
+                            itemBuilder: (context, index) {
+                              final contact = filtered[index];
+                              return _ContactTile(
+                                contact: contact,
+                                onTap: () => _startChatWith(contact),
+                              );
+                            },
+                          ),
+              ),
+            ),
+          ],
         ),
       ),
     );

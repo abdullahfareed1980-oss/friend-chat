@@ -213,7 +213,7 @@ class AppSession extends ChangeNotifier {
       value = 'http://$value';
     }
     if (!value.contains(RegExp(r':\d+')) && !value.startsWith('https://')) {
-      value = value.replaceAll(RegExp(r'/+$'), '') + ':8787';
+      value = '${value.replaceAll(RegExp(r'/+$'), '')}:8787';
     }
     return value.replaceAll(RegExp(r'/+$'), '');
   }

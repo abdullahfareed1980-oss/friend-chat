@@ -36,7 +36,7 @@ class LabelsScreen extends StatelessWidget {
             : ListView(
                 padding: const EdgeInsets.only(top: 12, bottom: 90),
                 children: [
-                  Text(
+                  const Text(
                     'Tap to attach or detach a label from this chat.',
                     style: FcText.caption,
                   ),

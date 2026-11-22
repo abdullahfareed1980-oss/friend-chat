@@ -115,7 +115,7 @@ class BusinessHubScreen extends StatelessWidget {
               ),
             ],
             const SizedBox(height: FcSpace.lg),
-            Center(
+            const Center(
               child: Text(
                 'These documents sync through your server in plain text.',
                 style: FcText.caption,

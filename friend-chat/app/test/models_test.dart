@@ -485,7 +485,7 @@ void main() {
 
     test('decoded text survives unicode and quotes', () {
       const text = 'Ünïcode — "quoted" \n next line';
-      expect(EnvelopeBody.decode(EnvelopeBody(text: text).encode()).text, text);
+      expect(EnvelopeBody.decode(const EnvelopeBody(text: text).encode()).text, text);
     });
   });
 

@@ -54,7 +54,7 @@ String? _prerequisiteProblem() {
     final version = Process.runSync('node', ['--version']);
     if (version.exitCode != 0) return 'node --version failed';
     final major = int.tryParse(RegExp(r'v(\d+)').firstMatch('${version.stdout}')?.group(1) ?? '');
-    if (major != null && major < 22) return 'node ${version.stdout}'.trim() + ' is too old (needs >= 22.5)';
+    if (major != null && major < 22) return '${'node ${version.stdout}'.trim()} is too old (needs >= 22.5)';
   } on ProcessException {
     return 'node is not on PATH';
   }

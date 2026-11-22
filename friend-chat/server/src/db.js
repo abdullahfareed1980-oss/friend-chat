@@ -12,6 +12,7 @@ const COLUMN_MIGRATIONS = {
     phone_verified_at: 'TEXT',
     email: 'TEXT',
     email_verified_at: 'TEXT',
+    is_verified: 'INTEGER NOT NULL DEFAULT 0',
   },
   otp_challenges: {
     email: 'TEXT',
@@ -215,6 +216,7 @@ export function serializeUser(row) {
     email: row.email ?? null,
     phoneVerified: Boolean(row.phone_verified_at),
     emailVerified: Boolean(row.email_verified_at),
+    isVerified: Boolean(row.is_verified),
     isBusiness: Boolean(row.is_business),
     businessName: row.business_name,
     accentColor: row.accent_color,

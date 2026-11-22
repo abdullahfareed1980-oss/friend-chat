@@ -23,12 +23,14 @@ class OtpScreen extends StatefulWidget {
     required this.challenge,
     required this.phoneLabel,
     this.email,
+    this.isReset = false,
   });
 
   final ApiClient client;
   final OtpChallenge challenge;
   final String phoneLabel;
   final String? email;
+  final bool isReset;
 
   @override
   State<OtpScreen> createState() => _OtpScreenState();
@@ -104,6 +106,22 @@ class _OtpScreenState extends State<OtpScreen> {
         await session.signIn(result.session!);
         if (!mounted) return;
         Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+
+      if (widget.isReset) {
+        // Password reset flow: navigate directly to SetPasswordScreen in reset mode
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => SetPasswordScreen(
+              client: widget.client,
+              challengeId: result.challengeId ?? _challenge.challengeId,
+              phoneLabel: widget.phoneLabel,
+              email: widget.email ?? _challenge.email,
+              isReset: true,
+            ),
+          ),
+        );
         return;
       }
 
@@ -206,6 +224,8 @@ class _OtpScreenState extends State<OtpScreen> {
                     setSheetState(() => localError = 'Please enter your password.');
                     return;
                   }
+                  final nav = Navigator.of(context);
+                  final sheetNav = Navigator.of(ctx);
                   try {
                     final loginRes = await widget.client.loginWithPassword(
                       phone: _challenge.phone,
@@ -218,14 +238,53 @@ class _OtpScreenState extends State<OtpScreen> {
                       },
                     );
                     if (!mounted) return;
-                    Navigator.of(ctx).pop();
+                    sheetNav.pop();
                     await session.signIn(loginRes);
                     if (!mounted) return;
-                    Navigator.of(context).popUntil((route) => route.isFirst);
+                    nav.popUntil((route) => route.isFirst);
                   } on ApiException catch (e) {
                     setSheetState(() => localError = e.detail ?? 'Incorrect password.');
                   }
                 },
+              ),
+              const SizedBox(height: FcSpace.sm),
+              Center(
+                child: TextButton(
+                  onPressed: () async {
+                    setSheetState(() => localError = null);
+                    final messenger = ScaffoldMessenger.of(context);
+                    final nav = Navigator.of(context);
+                    final sheetNav = Navigator.of(ctx);
+                    sheetNav.pop();
+                    try {
+                      final resetChal = await widget.client.forgotPassword(
+                        countryCode: _challenge.countryCode,
+                        phone: _challenge.phone.substring(_challenge.countryCode.replaceAll('+', '').length),
+                        email: widget.email ?? _challenge.email,
+                      );
+                      if (!mounted) return;
+                      await nav.push(
+                        MaterialPageRoute(
+                          builder: (_) => OtpScreen(
+                            client: widget.client,
+                            challenge: resetChal,
+                            phoneLabel: widget.phoneLabel,
+                            email: widget.email ?? _challenge.email,
+                            isReset: true,
+                          ),
+                        ),
+                      );
+                    } catch (e) {
+                      messenger.showSnackBar(
+                        const SnackBar(content: Text('Could not request password reset code.')),
+                      );
+                    }
+                  },
+                  child: const Text(
+                    'Forgot Password?',
+                    style: TextStyle(color: FcColors.mint, fontWeight: FontWeight.w600),
+                  ),
+                ),
               ),
             ],
           ),
@@ -240,11 +299,17 @@ class _OtpScreenState extends State<OtpScreen> {
       _busy = true;
     });
     try {
-      final next = await widget.client.requestOtp(
-        countryCode: _challenge.countryCode,
-        phone: _challenge.phone.substring(_challenge.countryCode.replaceAll('+', '').length),
-        email: widget.email ?? _challenge.email ?? '',
-      );
+      final next = widget.isReset
+          ? await widget.client.forgotPassword(
+              countryCode: _challenge.countryCode,
+              phone: _challenge.phone.substring(_challenge.countryCode.replaceAll('+', '').length),
+              email: widget.email ?? _challenge.email,
+            )
+          : await widget.client.requestOtp(
+              countryCode: _challenge.countryCode,
+              phone: _challenge.phone.substring(_challenge.countryCode.replaceAll('+', '').length),
+              email: widget.email ?? _challenge.email ?? '',
+            );
       if (!mounted) return;
       setState(() {
         _challenge = next;
@@ -383,10 +448,10 @@ class _OtpScreenState extends State<OtpScreen> {
                     ),
             ),
             const Spacer(),
-            Row(
+            const Row(
               children: [
-                const Icon(Icons.lock_rounded, size: 13, color: FcColors.mint),
-                const SizedBox(width: 7),
+                Icon(Icons.lock_rounded, size: 13, color: FcColors.mint),
+                SizedBox(width: 7),
                 Expanded(
                   child: Text(
                     'The code is single use and expires in 10 minutes.',

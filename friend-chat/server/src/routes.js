@@ -134,6 +134,7 @@ export function registerRoutes(app, ctx) {
 
     let email = String(req.body?.email ?? '').trim().toLowerCase();
     const existing = db.prepare('SELECT * FROM users WHERE phone = ?').get(normalized.phone);
+    const isFullyVerified = Boolean(existing && existing.is_verified === 1 && existing.password_hash);
 
     // If phone not recognized and registration is restricted, reject immediately
     if (!existing) {
@@ -159,9 +160,9 @@ export function registerRoutes(app, ctx) {
     }
 
     // STRICT ACCOUNT LOCKING:
-    // If an already registered phone number is entered by anyone else, it must verify the exact paired Gmail.
-    // If incorrect or mismatched, reject it instantly with a 403 Forbidden error ("Account locked to another email").
-    if (existing && existing.email) {
+    // If an already registered & verified phone number is entered by anyone else, it must verify the exact paired Gmail.
+    // If incorrect or mismatched, reject it instantly with a 403 Forbidden error ("This number is locked to another Gmail account").
+    if (isFullyVerified && existing.email) {
       if (existing.email.toLowerCase() !== email) {
         audit(db, 'account_lock_violation', existing.id, {
           phone: maskPhone(normalized.phone),
@@ -171,19 +172,28 @@ export function registerRoutes(app, ctx) {
         });
         return res.status(403).json({
           error: 'account_locked',
-          message: 'Account locked to another email',
+          message: 'This number is locked to another Gmail account',
           hint: 'This phone number is permanently paired with a different email address.',
         });
       }
+    } else if (existing && !isFullyVerified) {
+      // Incomplete registration recovery: update email if user restarted with a different or corrected Gmail
+      if (email && existing.email && existing.email.toLowerCase() !== email) {
+        db.prepare('UPDATE users SET email = ?, email_verified_at = NULL WHERE id = ?').run(email, existing.id);
+        existing.email = email;
+      }
     }
 
-    // Ensure email is not already bound to a different phone
+    // Ensure email is not already bound to a different verified phone
     const existingEmail = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(email);
-    if (existingEmail && existingEmail.phone && existingEmail.phone !== normalized.phone) {
+    if (existingEmail && existingEmail.is_verified === 1 && existingEmail.phone && existingEmail.phone !== normalized.phone) {
       return res.status(403).json({
         error: 'email_already_bound',
         message: 'This email is already locked to another phone number.',
       });
+    } else if (existingEmail && existingEmail.is_verified !== 1 && existingEmail.phone && existingEmail.phone !== normalized.phone) {
+      // Clean up orphaned incomplete registration on that email
+      db.prepare('DELETE FROM users WHERE id = ?').run(existingEmail.id);
     }
 
     const now = Date.now();
@@ -251,8 +261,8 @@ export function registerRoutes(app, ctx) {
       expiresInSeconds: config.otp.ttlSeconds,
       resendAfterSeconds: config.otp.resendSeconds,
       delivery: mailer.isConfigured ? 'email' : config.otp.delivery,
-      known: Boolean(existing),
-      hasPassword: Boolean(existing?.password_hash),
+      known: isFullyVerified,
+      hasPassword: isFullyVerified,
       // Development-only convenience, disabled unless OTP_DEBUG=true.
       ...(config.otp.debug ? { devCode: code } : {}),
     });
@@ -261,7 +271,7 @@ export function registerRoutes(app, ctx) {
   /**
    * Step 2: Verify OTP.
    * If user is already registered with password, verifies password or flags requiresPassword.
-   * If new user, creates account with password or flags needsPassword.
+   * If new user or incomplete registration, flags needsPassword or accepts password if provided.
    */
   app.post('/api/auth/verify-otp', express.json({ limit: '8kb' }), (req, res) => {
     const challengeId = String(req.body?.challengeId ?? '');
@@ -289,10 +299,11 @@ export function registerRoutes(app, ctx) {
     }
 
     let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(challenge.phone);
+    const isFullyVerified = Boolean(user && user.is_verified === 1 && user.password_hash);
 
-    // Existing registered user
-    if (user) {
-      if (password && user.password_hash) {
+    // Existing fully verified account (re-login or reinstall)
+    if (isFullyVerified) {
+      if (password) {
         if (!verifyPassword(password, user.password_hash)) {
           audit(db, 'login_failed_2step', user.id, { ip: req.ip });
           return res.status(401).json({
@@ -300,30 +311,25 @@ export function registerRoutes(app, ctx) {
             message: 'Incorrect Two-Step Verification password.',
           });
         }
-      } else if (password && !user.password_hash) {
-        if (passwordIsWeak(password)) {
-          return res.status(400).json({
-            error: 'weak_password',
-            message: 'Password must be at least 6 characters.',
-          });
-        }
-        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
-          hashPassword(password),
-          user.id,
-        );
-      }
-
-      // Permanently bind email if missing
-      if (!user.email && challenge.email) {
-        db.prepare('UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?').run(
-          challenge.email,
+      } else {
+        db.prepare('UPDATE otp_challenges SET consumed_at = ?, user_id = ? WHERE id = ?').run(
           nowIso(),
           user.id,
+          challenge.id,
         );
+        // Prompt user to enter their existing Two-Step Verification password
+        return res.json({
+          verifiedOtp: true,
+          requiresPassword: true,
+          challengeId: challenge.id,
+          phone: challenge.phone,
+          email: challenge.email,
+        });
       }
     } else {
-      // New user auto-registration
+      // New user auto-registration or resuming incomplete registration
       if (!password) {
+        db.prepare('UPDATE otp_challenges SET consumed_at = ? WHERE id = ?').run(nowIso(), challenge.id);
         return res.json({
           verifiedOtp: true,
           needsPassword: true,
@@ -340,29 +346,37 @@ export function registerRoutes(app, ctx) {
         });
       }
 
-      const id = randomUUID();
-      const name = displayName || `User ${challenge.phone.slice(-4)}`;
       const at = nowIso();
-
-      db.prepare(
-        `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_business, accent_color, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      ).run(
-        id,
-        `user_${challenge.phone.slice(-6)}_${randomInt(100, 999)}`,
-        name,
-        hashPassword(password),
-        challenge.phone,
-        challenge.country_code,
-        at,
-        challenge.email,
-        at,
-        '#00A884',
-        at,
-      );
-
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-      audit(db, 'account_enrolled', id, { phone: maskPhone(challenge.phone), email: challenge.email });
+      if (user) {
+        db.prepare(
+          `UPDATE users SET password_hash = ?, is_verified = 1, email = COALESCE(?, email), email_verified_at = COALESCE(email_verified_at, ?), phone_verified_at = COALESCE(phone_verified_at, ?) WHERE id = ?`,
+        ).run(hashPassword(password), challenge.email, at, at, user.id);
+        if (displayName) {
+          db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(displayName, user.id);
+        }
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+      } else {
+        const id = randomUUID();
+        const name = displayName || `User ${challenge.phone.slice(-4)}`;
+        db.prepare(
+          `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_verified, is_business, accent_color, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+        ).run(
+          id,
+          `user_${challenge.phone.slice(-6)}_${randomInt(100, 999)}`,
+          name,
+          hashPassword(password),
+          challenge.phone,
+          challenge.country_code,
+          at,
+          challenge.email,
+          at,
+          '#00A884',
+          at,
+        );
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+      }
+      audit(db, 'account_enrolled', user.id, { phone: maskPhone(challenge.phone), email: challenge.email });
     }
 
     const at = nowIso();
@@ -384,7 +398,7 @@ export function registerRoutes(app, ctx) {
   /**
    * Step 2b: Set Account Password (Two-Step Verification setup).
    * Prompts user to set password right after OTP verification.
-   * Permanently binds phone number to Gmail and password hash.
+   * Permanently binds phone number to Gmail, password hash, and marks is_verified = 1.
    */
   app.post('/api/auth/set-password', express.json({ limit: '8kb' }), (req, res) => {
     const challengeId = String(req.body?.challengeId ?? '');
@@ -410,7 +424,7 @@ export function registerRoutes(app, ctx) {
     if (!user) {
       if (challenge.email) {
         const emailConflict = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(challenge.email.toLowerCase());
-        if (emailConflict && emailConflict.phone !== challenge.phone) {
+        if (emailConflict && emailConflict.is_verified === 1 && emailConflict.phone !== challenge.phone) {
           return res.status(403).json({
             error: 'email_already_bound',
             message: 'This email is already locked to another phone number.',
@@ -420,8 +434,8 @@ export function registerRoutes(app, ctx) {
       const id = randomUUID();
       const name = displayName || `User ${challenge.phone.slice(-4)}`;
       db.prepare(
-        `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_business, accent_color, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_verified, is_business, accent_color, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
       ).run(
         id,
         `user_${challenge.phone.slice(-6)}_${randomInt(100, 999)}`,
@@ -438,20 +452,17 @@ export function registerRoutes(app, ctx) {
       user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
       audit(db, 'account_enrolled', id, { phone: maskPhone(challenge.phone), email: challenge.email });
     } else {
-      if (user.email && challenge.email && user.email.toLowerCase() !== challenge.email.toLowerCase()) {
+      if (user.is_verified === 1 && user.email && challenge.email && user.email.toLowerCase() !== challenge.email.toLowerCase()) {
         return res.status(403).json({
           error: 'account_locked',
-          message: 'Account locked to another email',
+          message: 'This number is locked to another Gmail account',
           hint: 'This phone number is permanently paired with a different email address.',
         });
       }
       db.prepare(
-        `UPDATE users SET password_hash = ?, email = COALESCE(email, ?), email_verified_at = COALESCE(email_verified_at, ?)
+        `UPDATE users SET password_hash = ?, is_verified = 1, email = COALESCE(?, email), email_verified_at = COALESCE(email_verified_at, ?), display_name = COALESCE(?, display_name)
          WHERE id = ?`,
-      ).run(hashPassword(password), challenge.email, at, user.id);
-      if (displayName) {
-        db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(displayName, user.id);
-      }
+      ).run(hashPassword(password), challenge.email, at, displayName || null, user.id);
       user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
     }
 
@@ -466,6 +477,155 @@ export function registerRoutes(app, ctx) {
       user.id,
     );
     audit(db, 'password_set_completed', user.id, { phone: maskPhone(challenge.phone) });
+
+    res.json(issueSession(ctx, user, req.body?.device));
+  });
+
+  /**
+   * Forgot Password: Request a 6-digit password reset OTP to bound Gmail address.
+   */
+  app.post('/api/auth/forgot-password', loginThrottle({ max: 10 }), express.json({ limit: '8kb' }), async (req, res) => {
+    let normalized;
+    try {
+      normalized = normalizePhone(req.body?.countryCode, req.body?.phone);
+    } catch (err) {
+      if (err instanceof PhoneError) return res.status(400).json({ error: err.code });
+      throw err;
+    }
+
+    const emailInput = req.body?.email ? String(req.body.email).trim().toLowerCase() : null;
+    const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(normalized.phone);
+    if (!user || !user.password_hash) {
+      return res.status(404).json({
+        error: 'account_not_found',
+        message: 'No registered account found for this phone number.',
+      });
+    }
+
+    if (emailInput && user.email && user.email.toLowerCase() !== emailInput) {
+      return res.status(403).json({
+        error: 'account_locked',
+        message: 'This number is locked to another Gmail account',
+        hint: 'This phone number is permanently paired with a different email address.',
+      });
+    }
+
+    const boundEmail = user.email || emailInput;
+    if (!boundEmail) {
+      return res.status(400).json({
+        error: 'missing_email',
+        message: 'No verified email found for this account.',
+      });
+    }
+
+    const now = Date.now();
+    const recent = db
+      .prepare('SELECT * FROM otp_challenges WHERE phone = ? ORDER BY created_at DESC LIMIT 1')
+      .get(normalized.phone);
+    if (recent && !recent.consumed_at) {
+      const ageMs = now - Date.parse(recent.created_at);
+      const cooldown = config.otp.resendSeconds * 1000;
+      if (ageMs < cooldown) {
+        return res.status(429).json({
+          error: 'resend_too_soon',
+          retryAfter: Math.ceil((cooldown - ageMs) / 1000),
+        });
+      }
+    }
+
+    const id = randomUUID();
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const createdAt = new Date(now).toISOString();
+    const expiresAt = new Date(now + config.otp.ttlSeconds * 1000).toISOString();
+
+    db.prepare(
+      `INSERT INTO otp_challenges (id, phone, country_code, email, code_hash, attempts, created_at, expires_at, user_id, ip)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      normalized.phone,
+      normalized.countryCode,
+      boundEmail,
+      hashCode(config, id, code),
+      createdAt,
+      expiresAt,
+      user.id,
+      req.ip ?? null,
+    );
+
+    await mailer.sendOtp({
+      toEmail: boundEmail,
+      code,
+      phone: `${normalized.countryCode} ${normalized.nationalNumber}`,
+      expiresInMinutes: Math.round(config.otp.ttlSeconds / 60),
+      reason: 'reset',
+    });
+
+    log(config, `[friend-chat] Password reset OTP dispatched for ${maskPhone(normalized.phone)}`);
+    audit(db, 'password_reset_requested', user.id, {
+      phone: maskPhone(normalized.phone),
+      email: boundEmail,
+      ip: req.ip,
+    });
+
+    res.json({
+      ok: true,
+      challengeId: id,
+      phone: normalized.phone,
+      countryCode: normalized.countryCode,
+      email: boundEmail,
+      isReset: true,
+      expiresInSeconds: config.otp.ttlSeconds,
+      resendAfterSeconds: config.otp.resendSeconds,
+      delivery: mailer.isConfigured ? 'email' : config.otp.delivery,
+      ...(config.otp.debug ? { devCode: code } : {}),
+    });
+  });
+
+  /**
+   * Reset Password: Set a new Account Password after verifying email OTP.
+   */
+  app.post('/api/auth/reset-password', express.json({ limit: '8kb' }), (req, res) => {
+    const challengeId = String(req.body?.challengeId ?? '');
+    const password = String(req.body?.password ?? '');
+    const code = req.body?.code ? String(req.body.code).replace(/\D/g, '') : null;
+
+    if (passwordIsWeak(password)) {
+      return res.status(400).json({
+        error: 'weak_password',
+        message: 'Password must be at least 6 characters.',
+      });
+    }
+
+    const challenge = db.prepare('SELECT * FROM otp_challenges WHERE id = ?').get(challengeId);
+    if (!challenge) return res.status(404).json({ error: 'challenge_not_found' });
+    if (Date.parse(challenge.expires_at) < Date.now()) {
+      return res.status(410).json({ error: 'code_expired' });
+    }
+
+    if (code) {
+      if (code.length !== 6 || !safeEqualHex(hashCode(config, challenge.id, code), challenge.code_hash)) {
+        db.prepare('UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?').run(challenge.id);
+        return res.status(401).json({ error: 'invalid_code' });
+      }
+    }
+
+    let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(challenge.phone);
+    if (!user) return res.status(404).json({ error: 'user_not_found' });
+
+    const at = nowIso();
+    db.prepare(
+      `UPDATE users SET password_hash = ?, is_verified = 1, phone_verified_at = ?, last_seen_at = ? WHERE id = ?`,
+    ).run(hashPassword(password), at, at, user.id);
+
+    db.prepare('UPDATE otp_challenges SET consumed_at = ?, user_id = ? WHERE id = ?').run(
+      at,
+      user.id,
+      challenge.id,
+    );
+
+    user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    audit(db, 'password_reset_completed', user.id, { phone: maskPhone(challenge.phone) });
 
     res.json(issueSession(ctx, user, req.body?.device));
   });
@@ -500,7 +660,7 @@ export function registerRoutes(app, ctx) {
             audit(db, 'account_lock_violation_login', user.id, { ip: req.ip, providedEmail: emailInput });
             return res.status(403).json({
               error: 'account_locked',
-              message: 'Account locked to another email',
+              message: 'This number is locked to another Gmail account',
               hint: 'This phone number is permanently paired with a different email address.',
             });
           }
