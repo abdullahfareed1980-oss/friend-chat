@@ -104,13 +104,23 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = err.detail ?? 'Failed to set password (${err.code}).';
+        _error = switch (err.code) {
+          'weak_password' => err.detail ?? 'Password must be at least 6 characters.',
+          'challenge_not_found' => 'Verification session expired. Please request a new code.',
+          'code_expired' => 'Verification code expired. Please request a new code.',
+          'account_locked' => err.detail ?? 'This phone number is locked to another Gmail account.',
+          'email_already_bound' => err.detail ?? 'This email is already locked to another phone number.',
+          'timeout' => 'Request timed out. Please check your network and try again.',
+          'connection_failed' || 'network_error' => err.detail ?? 'Network connection error. Check your server address and connection.',
+          _ => err.detail ?? 'Failed to set password (${err.code}).',
+        };
       });
-    } catch (_) {
+    } catch (err, stack) {
+      debugPrint('[SetPasswordScreen] setup error: $err\n$stack');
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'Could not reach the server. Please try again.';
+        _error = 'Error completing setup: ${err.toString().replaceAll('Exception: ', '')}';
       });
     }
   }

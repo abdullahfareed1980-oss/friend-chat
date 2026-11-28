@@ -411,84 +411,97 @@ export function registerRoutes(app, ctx) {
    * Permanently binds phone number to Gmail, password hash, and marks is_verified = 1.
    */
   app.post('/api/auth/set-password', express.json({ limit: '8kb' }), (req, res) => {
-    const challengeId = String(req.body?.challengeId ?? '');
-    const password = String(req.body?.password ?? '');
-    const displayName = String(req.body?.displayName ?? '').trim();
+    try {
+      const challengeId = String(req.body?.challengeId ?? '');
+      const password = String(req.body?.password ?? '');
+      const displayName = String(req.body?.displayName ?? '').trim();
 
-    if (passwordIsWeak(password)) {
-      return res.status(400).json({
-        error: 'weak_password',
-        message: 'Password must be at least 6 characters.',
-      });
-    }
-
-    const challenge = db.prepare('SELECT * FROM otp_challenges WHERE id = ?').get(challengeId);
-    if (!challenge) return res.status(404).json({ error: 'challenge_not_found' });
-    if (Date.parse(challenge.expires_at) < Date.now()) {
-      return res.status(410).json({ error: 'code_expired' });
-    }
-
-    let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(challenge.phone);
-    const at = nowIso();
-
-    if (!user) {
-      if (challenge.email) {
-        const emailConflict = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(challenge.email.toLowerCase());
-        if (emailConflict && emailConflict.is_verified === 1 && emailConflict.phone !== challenge.phone) {
-          return res.status(403).json({
-            error: 'email_already_bound',
-            message: 'This email is already locked to another phone number.',
-          });
-        }
-      }
-      const id = randomUUID();
-      const name = displayName || `User ${challenge.phone.slice(-4)}`;
-      db.prepare(
-        `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_verified, is_business, accent_color, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
-      ).run(
-        id,
-        `user_${challenge.phone.slice(-6)}_${randomInt(100, 999)}`,
-        name,
-        hashPassword(password),
-        challenge.phone,
-        challenge.country_code,
-        at,
-        challenge.email,
-        at,
-        '#00A884',
-        at,
-      );
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-      audit(db, 'account_enrolled', id, { phone: maskPhone(challenge.phone), email: challenge.email });
-    } else {
-      if (user.is_verified === 1 && user.email && challenge.email && user.email.toLowerCase() !== challenge.email.toLowerCase()) {
-        return res.status(403).json({
-          error: 'account_locked',
-          message: 'This number is locked to another Gmail account',
-          hint: 'This phone number is permanently paired with a different email address.',
+      if (passwordIsWeak(password)) {
+        return res.status(400).json({
+          error: 'weak_password',
+          message: 'Password must be at least 6 characters.',
         });
       }
-      db.prepare(
-        `UPDATE users SET password_hash = ?, is_verified = 1, email = COALESCE(?, email), email_verified_at = COALESCE(email_verified_at, ?), display_name = COALESCE(?, display_name)
-         WHERE id = ?`,
-      ).run(hashPassword(password), challenge.email, at, displayName || null, user.id);
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+
+      const challenge = db.prepare('SELECT * FROM otp_challenges WHERE id = ?').get(challengeId);
+      if (!challenge) {
+        return res.status(404).json({
+          error: 'challenge_not_found',
+          message: 'Verification session expired. Please request a new code.',
+        });
+      }
+      if (Date.parse(challenge.expires_at) < Date.now()) {
+        return res.status(410).json({
+          error: 'code_expired',
+          message: 'Verification code expired. Please request a new code.',
+        });
+      }
+
+      let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(challenge.phone);
+      const at = nowIso();
+
+      if (!user) {
+        if (challenge.email) {
+          const emailConflict = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(challenge.email.toLowerCase());
+          if (emailConflict && emailConflict.is_verified === 1 && emailConflict.phone !== challenge.phone) {
+            return res.status(403).json({
+              error: 'email_already_bound',
+              message: 'This email is already locked to another phone number.',
+            });
+          }
+        }
+        const id = randomUUID();
+        const name = displayName || `User ${challenge.phone.slice(-4)}`;
+        db.prepare(
+          `INSERT INTO users (id, username, display_name, password_hash, phone, country_code, phone_verified_at, email, email_verified_at, is_verified, is_business, accent_color, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+        ).run(
+          id,
+          `user_${challenge.phone.slice(-6)}_${randomInt(100, 999)}`,
+          name,
+          hashPassword(password),
+          challenge.phone,
+          challenge.country_code,
+          at,
+          challenge.email,
+          at,
+          '#00A884',
+          at,
+        );
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+        audit(db, 'account_enrolled', id, { phone: maskPhone(challenge.phone), email: challenge.email });
+      } else {
+        if (user.is_verified === 1 && user.email && challenge.email && user.email.toLowerCase() !== challenge.email.toLowerCase()) {
+          return res.status(403).json({
+            error: 'account_locked',
+            message: 'This number is locked to another Gmail account',
+            hint: 'This phone number is permanently paired with a different email address.',
+          });
+        }
+        db.prepare(
+          `UPDATE users SET password_hash = ?, is_verified = 1, email = COALESCE(?, email), email_verified_at = COALESCE(email_verified_at, ?), display_name = COALESCE(?, display_name)
+           WHERE id = ?`,
+        ).run(hashPassword(password), challenge.email, at, displayName || null, user.id);
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+      }
+
+      db.prepare('UPDATE otp_challenges SET consumed_at = ?, user_id = ? WHERE id = ?').run(
+        at,
+        user.id,
+        challenge.id,
+      );
+      db.prepare('UPDATE users SET phone_verified_at = ?, last_seen_at = ? WHERE id = ?').run(
+        at,
+        at,
+        user.id,
+      );
+      audit(db, 'password_set_completed', user.id, { phone: maskPhone(challenge.phone) });
+
+      res.json(issueSession(ctx, user, req.body?.device));
+    } catch (err) {
+      log(config, `[error] set-password failed: ${err.message}`);
+      res.status(500).json({ error: 'server_error', message: err.message });
     }
-
-    db.prepare('UPDATE otp_challenges SET consumed_at = ?, user_id = ? WHERE id = ?').run(
-      at,
-      user.id,
-      challenge.id,
-    );
-    db.prepare('UPDATE users SET phone_verified_at = ?, last_seen_at = ? WHERE id = ?').run(
-      at,
-      at,
-      user.id,
-    );
-    audit(db, 'password_set_completed', user.id, { phone: maskPhone(challenge.phone) });
-
-    res.json(issueSession(ctx, user, req.body?.device));
   });
 
   /**
@@ -605,48 +618,61 @@ export function registerRoutes(app, ctx) {
    * Reset Password: Set a new Account Password after verifying email OTP.
    */
   app.post('/api/auth/reset-password', express.json({ limit: '8kb' }), (req, res) => {
-    const challengeId = String(req.body?.challengeId ?? '');
-    const password = String(req.body?.password ?? '');
-    const code = req.body?.code ? String(req.body.code).replace(/\D/g, '') : null;
+    try {
+      const challengeId = String(req.body?.challengeId ?? '');
+      const password = String(req.body?.password ?? '');
+      const code = req.body?.code ? String(req.body.code).replace(/\D/g, '') : null;
 
-    if (passwordIsWeak(password)) {
-      return res.status(400).json({
-        error: 'weak_password',
-        message: 'Password must be at least 6 characters.',
-      });
-    }
-
-    const challenge = db.prepare('SELECT * FROM otp_challenges WHERE id = ?').get(challengeId);
-    if (!challenge) return res.status(404).json({ error: 'challenge_not_found' });
-    if (Date.parse(challenge.expires_at) < Date.now()) {
-      return res.status(410).json({ error: 'code_expired' });
-    }
-
-    if (code) {
-      if (code.length !== 6 || !safeEqualHex(hashCode(config, challenge.id, code), challenge.code_hash)) {
-        db.prepare('UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?').run(challenge.id);
-        return res.status(401).json({ error: 'invalid_code' });
+      if (passwordIsWeak(password)) {
+        return res.status(400).json({
+          error: 'weak_password',
+          message: 'Password must be at least 6 characters.',
+        });
       }
+
+      const challenge = db.prepare('SELECT * FROM otp_challenges WHERE id = ?').get(challengeId);
+      if (!challenge) {
+        return res.status(404).json({
+          error: 'challenge_not_found',
+          message: 'Verification session expired. Please request a new code.',
+        });
+      }
+      if (Date.parse(challenge.expires_at) < Date.now()) {
+        return res.status(410).json({
+          error: 'code_expired',
+          message: 'Verification code expired. Please request a new code.',
+        });
+      }
+
+      if (code) {
+        if (code.length !== 6 || !safeEqualHex(hashCode(config, challenge.id, code), challenge.code_hash)) {
+          db.prepare('UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?').run(challenge.id);
+          return res.status(401).json({ error: 'invalid_code', message: 'Invalid verification code.' });
+        }
+      }
+
+      let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(challenge.phone);
+      if (!user) return res.status(404).json({ error: 'user_not_found', message: 'User account not found.' });
+
+      const at = nowIso();
+      db.prepare(
+        `UPDATE users SET password_hash = ?, is_verified = 1, phone_verified_at = ?, last_seen_at = ? WHERE id = ?`,
+      ).run(hashPassword(password), at, at, user.id);
+
+      db.prepare('UPDATE otp_challenges SET consumed_at = ?, user_id = ? WHERE id = ?').run(
+        at,
+        user.id,
+        challenge.id,
+      );
+
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+      audit(db, 'password_reset_completed', user.id, { phone: maskPhone(challenge.phone) });
+
+      res.json(issueSession(ctx, user, req.body?.device));
+    } catch (err) {
+      log(config, `[error] reset-password failed: ${err.message}`);
+      res.status(500).json({ error: 'server_error', message: err.message });
     }
-
-    let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(challenge.phone);
-    if (!user) return res.status(404).json({ error: 'user_not_found' });
-
-    const at = nowIso();
-    db.prepare(
-      `UPDATE users SET password_hash = ?, is_verified = 1, phone_verified_at = ?, last_seen_at = ? WHERE id = ?`,
-    ).run(hashPassword(password), at, at, user.id);
-
-    db.prepare('UPDATE otp_challenges SET consumed_at = ?, user_id = ? WHERE id = ?').run(
-      at,
-      user.id,
-      challenge.id,
-    );
-
-    user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-    audit(db, 'password_reset_completed', user.id, { phone: maskPhone(challenge.phone) });
-
-    res.json(issueSession(ctx, user, req.body?.device));
   });
 
   /* ---------------------------------------------------------------------- */

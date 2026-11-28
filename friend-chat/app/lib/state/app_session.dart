@@ -239,9 +239,11 @@ class AppSession extends ChangeNotifier {
     conversationId = session.conversationId ?? conversationId;
 
     await _secure.write(key: _tokenKey, value: session.token);
-    await store.writeMeta('conversationId', conversationId);
 
     if (!store.isOpen) await _openStore();
+    if (conversationId != null) {
+      await store.writeMeta('conversationId', conversationId);
+    }
     await _publishIdentityKey();
 
     if (reconnectSocket) unawaited(_connectSocket());
@@ -250,10 +252,18 @@ class AppSession extends ChangeNotifier {
   Future<void> signIn(LoginSession session) async {
     status = SessionStatus.signedIn;
     await _adoptSession(session);
-    await _connectSocket();
-    await refreshPeer();
-    await refreshContacts();
-    await refreshConversations();
+    try {
+      await _connectSocket();
+    } catch (_) {
+      // Background socket reconnection handles retries
+    }
+    try {
+      await refreshPeer();
+      await refreshContacts();
+      await refreshConversations();
+    } catch (_) {
+      // Kept as-is if temporarily unavailable
+    }
     notifyListeners();
   }
 

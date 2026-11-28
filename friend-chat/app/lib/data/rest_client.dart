@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -139,27 +140,65 @@ class ApiClient {
       Uri.parse('$baseUrl$path').replace(queryParameters: query);
 
   Future<Map<String, dynamic>> _decode(http.Response res) async {
-    final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body) as Map<String, dynamic>;
+    Map<String, dynamic> body = {};
+    if (res.body.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic>) {
+          body = decoded;
+        }
+      } catch (_) {
+        if (res.statusCode >= 400) {
+          throw ApiException(res.statusCode, 'http_${res.statusCode}', 'Server returned status ${res.statusCode}');
+        }
+        throw ApiException(res.statusCode, 'invalid_json', 'Malformed server response');
+      }
+    }
     if (res.statusCode >= 400) {
-      throw ApiException(res.statusCode, (body['error'] ?? 'http_${res.statusCode}') as String,
-          body['hint'] as String?);
+      final code = (body['error'] ?? 'http_${res.statusCode}').toString();
+      final detail = (body['hint'] ?? body['message'] ?? body['detail'])?.toString();
+      throw ApiException(res.statusCode, code, detail);
     }
     return body;
   }
 
   Future<Map<String, dynamic>> _get(String path, {Map<String, String>? query}) async {
-    final res = await _client.get(_uri(path, query), headers: _headers(json: false)).timeout(timeout);
-    return _decode(res);
+    try {
+      final res = await _client.get(_uri(path, query), headers: _headers(json: false)).timeout(timeout);
+      return _decode(res);
+    } on TimeoutException {
+      throw ApiException(408, 'timeout', 'Request timed out. Please check your connection.');
+    } on SocketException catch (e) {
+      throw ApiException(0, 'connection_failed', 'Network connection failed (${e.message})');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, 'network_error', 'Connection error: ${e.message}');
+    }
   }
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
-    final res = await _client.post(_uri(path), headers: _headers(), body: jsonEncode(body)).timeout(timeout);
-    return _decode(res);
+    try {
+      final res = await _client.post(_uri(path), headers: _headers(), body: jsonEncode(body)).timeout(timeout);
+      return _decode(res);
+    } on TimeoutException {
+      throw ApiException(408, 'timeout', 'Request timed out. Please check your connection.');
+    } on SocketException catch (e) {
+      throw ApiException(0, 'connection_failed', 'Network connection failed (${e.message})');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, 'network_error', 'Connection error: ${e.message}');
+    }
   }
 
   Future<Map<String, dynamic>> _put(String path, Map<String, dynamic> body) async {
-    final res = await _client.put(_uri(path), headers: _headers(), body: jsonEncode(body)).timeout(timeout);
-    return _decode(res);
+    try {
+      final res = await _client.put(_uri(path), headers: _headers(), body: jsonEncode(body)).timeout(timeout);
+      return _decode(res);
+    } on TimeoutException {
+      throw ApiException(408, 'timeout', 'Request timed out. Please check your connection.');
+    } on SocketException catch (e) {
+      throw ApiException(0, 'connection_failed', 'Network connection failed (${e.message})');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, 'network_error', 'Connection error: ${e.message}');
+    }
   }
 
   /* ------------------------------------------------------------------ */

@@ -27,13 +27,14 @@ class LocalStore implements MetaStore {
   static const _metaBox = 'fc_meta_v1';
   static const _seqBox = 'fc_seq_v1';
 
-  late Box<Map> _messages;
-  late Box<Map> _meta;
-  late Box<int> _seqIndex;
+  Box<Map>? _messages;
+  Box<Map>? _meta;
+  Box<int>? _seqIndex;
 
   static final LocalStore instance = LocalStore._();
 
-  bool get isOpen => _messages.isOpen;
+  bool _isOpen = false;
+  bool get isOpen => _isOpen && _messages != null && _messages!.isOpen;
 
   /// Opens the three boxes.
   ///
@@ -50,9 +51,11 @@ class LocalStore implements MetaStore {
     _messages = await Hive.openBox<Map>(_messagesBox, encryptionCipher: cipher);
     _meta = await Hive.openBox<Map>(_metaBox, encryptionCipher: cipher);
     _seqIndex = await Hive.openBox<int>(_seqBox, encryptionCipher: cipher);
+    _isOpen = true;
   }
 
   Future<void> close() async {
+    _isOpen = false;
     await Hive.close();
   }
 
@@ -61,7 +64,8 @@ class LocalStore implements MetaStore {
   /* ------------------------------------------------------------------ */
 
   List<ChatMessage> messagesFor(String conversationId) {
-    final list = _messages.values
+    if (_messages == null || !_messages!.isOpen) return const [];
+    final list = _messages!.values
         .map((raw) => ChatMessage.fromMap(raw))
         .where((m) => m.conversationId == conversationId)
         .toList()
@@ -73,12 +77,14 @@ class LocalStore implements MetaStore {
   }
 
   ChatMessage? messageByUuid(String uuid) {
-    final raw = _messages.get(uuid);
+    if (_messages == null || !_messages!.isOpen) return null;
+    final raw = _messages!.get(uuid);
     return raw == null ? null : ChatMessage.fromMap(raw);
   }
 
   ChatMessage? messageByClientId(String clientId) {
-    for (final raw in _messages.values) {
+    if (_messages == null || !_messages!.isOpen) return null;
+    for (final raw in _messages!.values) {
       final message = ChatMessage.fromMap(raw);
       if (message.clientId == clientId) return message;
     }
@@ -86,33 +92,44 @@ class LocalStore implements MetaStore {
   }
 
   Future<void> put(ChatMessage message) async {
-    await _messages.put(message.uuid, message.toMap());
-    if (message.seq > 0) await _seqIndex.put(message.seq, 0);
+    if (_messages == null || !_messages!.isOpen) return;
+    await _messages!.put(message.uuid, message.toMap());
+    if (message.seq > 0 && _seqIndex != null && _seqIndex!.isOpen) {
+      await _seqIndex!.put(message.seq, 0);
+    }
   }
 
   Future<void> putAll(Iterable<ChatMessage> messages) async {
+    if (_messages == null || !_messages!.isOpen) return;
     final batch = <String, Map>{};
     for (final message in messages) {
       batch[message.uuid] = message.toMap();
     }
-    await _messages.putAll(batch);
+    await _messages!.putAll(batch);
   }
 
   Future<void> delete(String uuid) async {
+    if (_messages == null || !_messages!.isOpen) return;
     final existing = messageByUuid(uuid);
-    await _messages.delete(uuid);
-    if (existing != null && existing.seq > 0) await _seqIndex.delete(existing.seq);
+    await _messages!.delete(uuid);
+    if (existing != null && existing.seq > 0 && _seqIndex != null && _seqIndex!.isOpen) {
+      await _seqIndex!.delete(existing.seq);
+    }
   }
 
   /// Highest server cursor we have durably stored.
   int get cursor {
-    final stored = _meta.get('cursor');
+    if (_meta == null || !_meta!.isOpen) return 0;
+    final stored = _meta!.get('cursor');
     if (stored != null && stored['value'] is int) return stored['value'] as int;
-    if (_seqIndex.isEmpty) return 0;
-    return _seqIndex.keys.fold<int>(0, (max, key) => key > max ? key : max);
+    if (_seqIndex == null || !_seqIndex!.isOpen || _seqIndex!.isEmpty) return 0;
+    return _seqIndex!.keys.fold<int>(0, (max, key) => key > max ? key : max);
   }
 
-  Future<void> setCursor(int value) => _meta.put('cursor', {'value': value});
+  Future<void> setCursor(int value) async {
+    if (_meta == null || !_meta!.isOpen) return;
+    await _meta!.put('cursor', {'value': value});
+  }
 
   /* ------------------------------------------------------------------ */
   /* Generic meta (session, settings, endpoint cache)                     */
@@ -120,7 +137,8 @@ class LocalStore implements MetaStore {
 
   @override
   T? readMeta<T>(String key) {
-    final raw = _meta.get(key);
+    if (_meta == null || !_meta!.isOpen) return null;
+    final raw = _meta!.get(key);
     if (raw == null) return null;
     final value = raw['value'];
     return value is T ? value : null;
@@ -128,19 +146,27 @@ class LocalStore implements MetaStore {
 
   @override
   Map<String, dynamic>? readMetaMap(String key) {
-    final raw = _meta.get(key);
+    if (_meta == null || !_meta!.isOpen) return null;
+    final raw = _meta!.get(key);
     if (raw == null) return null;
     final value = raw['value'];
     return value is Map ? Map<String, dynamic>.from(value) : null;
   }
 
   @override
-  Future<void> writeMeta(String key, Object? value) => _meta.put(key, {'value': value});
+  Future<void> writeMeta(String key, Object? value) async {
+    if (_meta == null || !_meta!.isOpen) return;
+    await _meta!.put(key, {'value': value});
+  }
 
-  Future<void> removeMeta(String key) => _meta.delete(key);
+  Future<void> removeMeta(String key) async {
+    if (_meta == null || !_meta!.isOpen) return;
+    await _meta!.delete(key);
+  }
 
   List<Map<String, dynamic>> readMetaList(String key) {
-    final raw = _meta.get(key);
+    if (_meta == null || !_meta!.isOpen) return const [];
+    final raw = _meta!.get(key);
     if (raw == null) return const [];
     final value = raw['value'];
     if (value is List) {
@@ -149,13 +175,15 @@ class LocalStore implements MetaStore {
     return const [];
   }
 
-  Future<void> writeMetaList(String key, List<Map<String, dynamic>> items) =>
-      _meta.put(key, {'value': items});
+  Future<void> writeMetaList(String key, List<Map<String, dynamic>> items) async {
+    if (_meta == null || !_meta!.isOpen) return;
+    await _meta!.put(key, {'value': items});
+  }
 
   Future<void> clearAll() async {
-    await _messages.clear();
-    await _meta.clear();
-    await _seqIndex.clear();
+    if (_messages != null && _messages!.isOpen) await _messages!.clear();
+    if (_meta != null && _meta!.isOpen) await _meta!.clear();
+    if (_seqIndex != null && _seqIndex!.isOpen) await _seqIndex!.clear();
   }
 
   /// Compact JSON export for the "export a backup" action in Settings.
