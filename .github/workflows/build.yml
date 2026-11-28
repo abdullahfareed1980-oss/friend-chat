@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_VERSION: "3.47.9"
+  FLUTTER_VERSION: "3.24.3"
   # Release gate: instrumented coverage below this fails `checks`, and both
   # build jobs need `checks`, so a tag publishes nothing. Every file the suite
   # loads is at 100%, so the floor is 100 as well — a single uncovered line fails
