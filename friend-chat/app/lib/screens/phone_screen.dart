@@ -103,7 +103,13 @@ class _PhoneScreenState extends State<PhoneScreen> {
   }
 
   Future<void> _requestCode() async {
-    final digits = _phone.text.replaceAll(RegExp(r'\D'), '');
+    var digits = _phone.text.replaceAll(RegExp(r'\D'), '');
+    final ccDigits = _country.dial.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith(ccDigits) && digits.length >= ccDigits.length + 7) {
+      digits = digits.substring(ccDigits.length);
+    }
+    digits = digits.replaceFirst(RegExp(r'^0+'), '');
+
     if (digits.length < 6) {
       setState(() => _error = 'Enter your full phone number.');
       return;
@@ -153,6 +159,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
           'account_locked' => 'Account locked to another email. This phone number is permanently paired with a different email address.',
           'email_already_bound' => 'This email is already linked to another phone number.',
           'invalid_email' => 'Please enter a valid Gmail address.',
+          'email_delivery_failed' => err.detail ?? 'Could not send verification email. Please check server SMTP configuration.',
           'phone_not_enrolled' => 'Registration is currently restricted on this server.',
           'resend_too_soon' => 'Wait a moment before requesting another code.',
           'invalid_country_code' || 'invalid_phone' => 'That phone number does not look right.',

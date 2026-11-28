@@ -238,13 +238,23 @@ export function registerRoutes(app, ctx) {
       req.ip ?? null,
     );
 
-    // Send code to user's Gmail via Nodemailer (never logged to terminal console)
-    await mailer.sendOtp({
+    // Send code to user's Gmail via Nodemailer (or log to terminal in dev mode)
+    const mailResult = await mailer.sendOtp({
       toEmail: email,
       code,
       phone: `${normalized.countryCode} ${normalized.nationalNumber}`,
       expiresInMinutes: Math.round(config.otp.ttlSeconds / 60),
+      reason: 'verification',
     });
+
+    if (!mailResult.ok) {
+      log(config, `[friend-chat] Email delivery failed for ${maskPhone(normalized.phone)}: ${mailResult.error}`);
+      return res.status(502).json({
+        error: 'email_delivery_failed',
+        message: 'Could not send verification email to your Gmail address. Please check server SMTP configuration.',
+        detail: mailResult.error,
+      });
+    }
 
     log(config, `[friend-chat] OTP challenge generated for ${maskPhone(normalized.phone)}`);
     audit(db, 'otp_requested', existing?.id ?? null, {
@@ -260,11 +270,11 @@ export function registerRoutes(app, ctx) {
       email,
       expiresInSeconds: config.otp.ttlSeconds,
       resendAfterSeconds: config.otp.resendSeconds,
-      delivery: mailer.isConfigured ? 'email' : config.otp.delivery,
+      delivery: mailer.isConfigured ? 'email' : 'console',
       known: isFullyVerified,
       hasPassword: isFullyVerified,
-      // Development-only convenience, disabled unless OTP_DEBUG=true.
-      ...(config.otp.debug ? { devCode: code } : {}),
+      // In development or when SMTP is not configured, provide devCode for testing:
+      ...(config.otp.debug || !mailer.isConfigured ? { devCode: code } : {}),
     });
   });
 
@@ -553,13 +563,22 @@ export function registerRoutes(app, ctx) {
       req.ip ?? null,
     );
 
-    await mailer.sendOtp({
+    const mailResult = await mailer.sendOtp({
       toEmail: boundEmail,
       code,
       phone: `${normalized.countryCode} ${normalized.nationalNumber}`,
       expiresInMinutes: Math.round(config.otp.ttlSeconds / 60),
       reason: 'reset',
     });
+
+    if (!mailResult.ok) {
+      log(config, `[friend-chat] Password reset email failed for ${maskPhone(normalized.phone)}: ${mailResult.error}`);
+      return res.status(502).json({
+        error: 'email_delivery_failed',
+        message: 'Could not send password reset email to your Gmail address.',
+        detail: mailResult.error,
+      });
+    }
 
     log(config, `[friend-chat] Password reset OTP dispatched for ${maskPhone(normalized.phone)}`);
     audit(db, 'password_reset_requested', user.id, {
@@ -577,8 +596,8 @@ export function registerRoutes(app, ctx) {
       isReset: true,
       expiresInSeconds: config.otp.ttlSeconds,
       resendAfterSeconds: config.otp.resendSeconds,
-      delivery: mailer.isConfigured ? 'email' : config.otp.delivery,
-      ...(config.otp.debug ? { devCode: code } : {}),
+      delivery: mailer.isConfigured ? 'email' : 'console',
+      ...(config.otp.debug || !mailer.isConfigured ? { devCode: code } : {}),
     });
   });
 

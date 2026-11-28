@@ -26,6 +26,10 @@ export function normalizePhone(countryCode, phone) {
   }
 
   let digits = String(phone ?? '').replace(/\D/g, '');
+  // If user pasted or typed the full international number including country code in subscriber field:
+  if (digits.startsWith(ccDigits) && digits.length >= ccDigits.length + 7) {
+    digits = digits.slice(ccDigits.length);
+  }
   // People type their number the way they dial it locally, with a trunk 0.
   digits = digits.replace(/^0+/, '');
   if (digits.length < 4 || digits.length > 14) {

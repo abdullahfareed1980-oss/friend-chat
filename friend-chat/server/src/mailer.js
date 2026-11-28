@@ -24,24 +24,45 @@ export function createMailer(config = {}) {
     from = '"Friend Chat" <noreply@friendchat.local>';
   }
 
+  const isPlaceholder = (val) =>
+    !val ||
+    val.includes('your-email@gmail.com') ||
+    val.includes('xxxx-xxxx-xxxx-xxxx') ||
+    val.trim() === '';
+
+  const hasCredentials = user && pass && !isPlaceholder(user) && !isPlaceholder(pass);
+
   let transporter = null;
-  if (user && pass) {
-    if (host === 'smtp.gmail.com' || (user && user.endsWith('@gmail.com'))) {
+  if (hasCredentials) {
+    const isGmail = host === 'smtp.gmail.com' || (user && user.endsWith('@gmail.com'));
+    // Google App Passwords are 16 letters generated as 4x4 with spaces: "abcd efgh ijkl mnop". Remove spaces/hyphens:
+    const cleanPass = isGmail ? String(pass).replace(/[\s-]/g, '').trim() : String(pass).trim();
+    const cleanUser = String(user).trim();
+
+    if (isGmail) {
       transporter = nodemailer.createTransport({
         service: 'gmail',
-        auth: { user, pass },
+        auth: { user: cleanUser, pass: cleanPass },
       });
     } else {
       transporter = nodemailer.createTransport({
         host,
         port,
         secure,
-        auth: { user, pass },
+        auth: { user: cleanUser, pass: cleanPass },
         tls: {
           rejectUnauthorized: process.env.NODE_ENV === 'production',
         },
       });
     }
+
+    transporter.verify().then(() => {
+      console.log(`[friend-chat mailer] Nodemailer SMTP connection verified successfully for ${cleanUser}`);
+    }).catch((err) => {
+      console.warn(`[friend-chat mailer] Warning: SMTP connection verification failed: ${err.message}`);
+    });
+  } else {
+    console.log('[friend-chat mailer] No SMTP credentials configured. Running in DEV MODE (OTP printed to console).');
   }
 
   return {
@@ -145,9 +166,27 @@ export function createMailer(config = {}) {
           return { ok: false, sent: false, error: err.message };
         }
       } else {
-        // Exclusively sent to user email; NEVER print the OTP code to terminal console!
-        console.log(`[friend-chat mailer] OTP dispatched to ${toEmail} for phone ${phone}`);
-        return { ok: true, sent: false, simulated: true };
+        // Dev Mode: Real SMTP credentials are not configured in .env yet.
+        // Print the OTP prominently to the terminal so local development is never blocked!
+        const line = '═'.repeat(60);
+        console.log('');
+        console.log(`  ╔${line}╗`);
+        console.log(`  ║  [DEV MODE] FRIEND CHAT ONE-TIME OTP CODE                  ║`);
+        console.log(`  ╠${line}╣`);
+        console.log(`  ║                                                            ║`);
+        console.log(`  ║            >>>>>     ${code.split('').join(' ')}     <<<<<             ║`);
+        console.log(`  ║                                                            ║`);
+        console.log(`  ║  Recipient: ${String(toEmail).padEnd(46)} ║`);
+        console.log(`  ║  Phone:     ${String(phone).padEnd(46)} ║`);
+        console.log(`  ║  Purpose:   ${String(title).padEnd(46)} ║`);
+        console.log(`  ║  Valid for: ${String(expiresInMinutes).padEnd(2)} minutes (single use)                     ║`);
+        console.log(`  ║                                                            ║`);
+        console.log(`  ║  ℹ️  Real email NOT sent because SMTP is unconfigured.      ║`);
+        console.log(`  ║     Set GMAIL_USER & GMAIL_APP_PASSWORD in .env           ║`);
+        console.log(`  ║     to deliver real emails directly to Gmail inboxes.      ║`);
+        console.log(`  ╚${line}╝`);
+        console.log('');
+        return { ok: true, sent: false, simulated: true, devCode: code };
       }
     },
   };

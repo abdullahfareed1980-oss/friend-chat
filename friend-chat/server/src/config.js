@@ -1,17 +1,27 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const cwd = process.cwd();
 
 /** Load .env if present. Node 20.12+ exposes process.loadEnvFile. */
 function loadDotEnv() {
-  const file = path.join(cwd, '.env');
-  if (!existsSync(file)) return;
-  try {
-    process.loadEnvFile(file);
-  } catch (err) {
-    console.warn(`[friend-chat] could not read .env: ${err.message}`);
+  const possiblePaths = [
+    path.join(cwd, '.env'),
+    path.join(cwd, 'server', '.env'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.env'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.env'),
+  ];
+  for (const file of possiblePaths) {
+    if (existsSync(file)) {
+      try {
+        process.loadEnvFile(file);
+        break;
+      } catch (err) {
+        console.warn(`[friend-chat] could not read .env at ${file}: ${err.message}`);
+      }
+    }
   }
 }
 

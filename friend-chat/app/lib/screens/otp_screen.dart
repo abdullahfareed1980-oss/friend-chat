@@ -76,6 +76,7 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _verify() async {
+    if (_busy) return;
     final code = _code.text.replaceAll(RegExp(r'\D'), '');
     if (code.length != 6) {
       setState(() => _error = 'Enter the 6-digit verification code.');
@@ -361,24 +362,27 @@ class _OtpScreenState extends State<OtpScreen> {
             const SizedBox(height: FcSpace.xl),
 
             // Hidden field + six painted boxes.
-            Stack(
-              children: [
-                Opacity(
-                  opacity: 0.01,
-                  child: TextField(
-                    controller: _code,
-                    focusNode: _focus,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-                    onChanged: (value) {
-                      setState(() {});
-                      if (value.replaceAll(RegExp(r'\D'), '').length == 6) _verify();
-                    },
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _focus.requestFocus(),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Opacity(
+                    opacity: 0.01,
+                    child: TextField(
+                      controller: _code,
+                      focusNode: _focus,
+                      autofocus: true,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                      onChanged: (value) {
+                        setState(() {});
+                        if (value.replaceAll(RegExp(r'\D'), '').length == 6) _verify();
+                      },
+                    ),
                   ),
-                ),
-                GestureDetector(
-                  onTap: _focus.requestFocus,
-                  child: Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: List.generate(6, (index) {
                       final filled = index < digits.length;
@@ -410,8 +414,8 @@ class _OtpScreenState extends State<OtpScreen> {
                       );
                     }),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
 
             if (_challenge.devCode != null) ...[
@@ -423,9 +427,31 @@ class _OtpScreenState extends State<OtpScreen> {
                   borderRadius: BorderRadius.circular(FcRadius.sm),
                   border: Border.all(color: FcColors.warning.withOpacity(0.35)),
                 ),
-                child: Text(
-                  'Dev mode: your server returned ${_challenge.devCode}. Turn OTP_DEBUG off in production.',
-                  style: const TextStyle(fontSize: 11.5, color: FcColors.warning, height: 1.4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.code_rounded, size: 18, color: FcColors.warning),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Dev OTP: ${_challenge.devCode} (SMTP unconfigured or OTP_DEBUG=true)',
+                        style: const TextStyle(fontSize: 12, color: FcColors.warning, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _code.text = _challenge.devCode!;
+                        });
+                        _verify();
+                      },
+                      child: const Text('Auto-Fill', style: TextStyle(color: FcColors.mint, fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
                 ),
               ),
             ],
