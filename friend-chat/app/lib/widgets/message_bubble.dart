@@ -48,7 +48,7 @@ class MessageBubble extends StatelessWidget {
                 boxShadow: outgoing
                     ? [
                         BoxShadow(
-                          color: FcColors.indigo.withOpacity(0.22),
+                          color: FcColors.indigo.withValues(alpha: 0.22),
                           blurRadius: 16,
                           offset: const Offset(0, 5),
                         ),
